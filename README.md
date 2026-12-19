@@ -6,6 +6,8 @@
 [![Offline & Private](https://img.shields.io/badge/privacy-100%25%20offline-success.svg?style=flat-square)](SECURITY.md)
 [![PyPI Downloads](https://img.shields.io/pypi/dm/bugseer.svg?style=flat-square&color=orange)](https://pypi.org/project/bugseer/)
 
+[![Listed in ToolIndex](https://toolindex.org/badges/toolindex.svg)](https://toolindex.org/)
+
 **Offline bug-risk prediction for code repositories.**
 Static analysis + git intelligence + a local ML model — and an explanation for every number it shows you.
 
