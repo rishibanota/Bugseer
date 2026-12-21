@@ -61,7 +61,7 @@ def report_from_dict(data: dict[str, Any]) -> RepoReport:
         git_available=data.get("git_available", False),
         ml_used=data.get("ml_used", False),
         duration_seconds=data.get("duration_seconds", 0.0),
-        version=data.get("version", "0.1.0"),
+        version=data.get("version", "0.2.0"),
     )
 
 

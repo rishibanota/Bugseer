@@ -72,7 +72,7 @@ bugseer report . -o risk.html         # shareable offline HTML
 
 setup(
     name="bugseer",
-    version="0.1.0",
+    version="0.2.0",
     description="Offline bug-risk prediction for code repositories. Static analysis + git intelligence + local ML. No cloud, no API keys required.",
     long_description=long_description,
     long_description_content_type="text/markdown",

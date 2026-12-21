@@ -184,7 +184,7 @@ class RepoReport:
     git_available: bool = False
     ml_used: bool = False
     duration_seconds: float = 0.0
-    version: str = "0.1.0"
+    version: str = "0.2.0"
 
     def by_path(self, path: str) -> FileRisk | None:
         for f in self.files:
