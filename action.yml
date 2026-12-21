@@ -1,5 +1,5 @@
 name: "BugSeer Bug-Risk Scanner"
-description: "Offline bug-risk prediction on every PR — static analysis + git intelligence with explainable risk scores. No API keys, no cloud."
+description: "Offline bug-risk scoring on every PR: static analysis + git intelligence with explainable scores. No cloud or API keys."
 author: "Rishi Banota"
 
 branding:
