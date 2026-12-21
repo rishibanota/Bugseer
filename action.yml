@@ -1,0 +1,212 @@
+name: "BugSeer Bug-Risk Scanner"
+description: "Offline bug-risk prediction on every PR — static analysis + git intelligence with explainable risk scores. No API keys, no cloud."
+author: "Rishi Banota"
+
+branding:
+  icon: "shield"
+  color: "orange"
+
+inputs:
+  path:
+    description: "Directory or repository path to scan."
+    required: false
+    default: "."
+  top:
+    description: "Maximum number of files to display in each Markdown table."
+    required: false
+    default: "10"
+  fail-over:
+    description: "Fail the check if any file scores above this threshold (0-100). Leave empty to never fail."
+    required: false
+    default: ""
+  ignore-tests:
+    description: "Exclude test files from scoring."
+    required: false
+    default: "true"
+  history-days:
+    description: "Days of git history to analyze (0 = full history)."
+    required: false
+    default: "365"
+  install-parsers:
+    description: "Install optional tree-sitter parsers for 19+ languages."
+    required: false
+    default: "false"
+  comment:
+    description: "Post or update a sticky BugSeer comment on pull requests."
+    required: false
+    default: "true"
+  only-changed:
+    description: "On pull requests, show only changed files in the summary table."
+    required: false
+    default: "false"
+  github-token:
+    description: "Token used to post PR comments (requires pull-requests: write)."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  average-score:
+    description: "Average bug-risk score across scanned files."
+    value: ${{ steps.summary.outputs.average-score }}
+  max-score:
+    description: "Highest bug-risk score across scanned files."
+    value: ${{ steps.summary.outputs.max-score }}
+  critical-count:
+    description: "Number of critical-risk files."
+    value: ${{ steps.summary.outputs.critical-count }}
+  high-count:
+    description: "Number of high-risk files."
+    value: ${{ steps.summary.outputs.high-count }}
+  passed:
+    description: "Whether the scan passed the fail-over threshold ('true' or 'false')."
+    value: ${{ steps.summary.outputs.passed }}
+  report-path:
+    description: "Path to the generated JSON report."
+    value: ${{ steps.summary.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Install BugSeer
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INSTALL_PARSERS: ${{ inputs.install-parsers }}
+      run: |
+        if [ "$INSTALL_PARSERS" = "true" ]; then
+          python -m pip install --quiet "${ACTION_PATH}[parsers]"
+        else
+          python -m pip install --quiet "$ACTION_PATH"
+        fi
+
+    - name: Collect changed files (PR only)
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        if [ -n "$BASE_SHA" ] && git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/bugseer-changed.txt" || true
+        else
+          : > "$RUNNER_TEMP/bugseer-changed.txt"
+        fi
+
+    - name: Run BugSeer scan
+      id: scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        TOP: ${{ inputs.top }}
+        HISTORY_DAYS: ${{ inputs.history-days }}
+        IGNORE_TESTS: ${{ inputs.ignore-tests }}
+        FAIL_OVER: ${{ inputs.fail-over }}
+      run: |
+        REPORT_PATH="$RUNNER_TEMP/bugseer-report.json"
+        ARGS=(
+          scan "$SCAN_PATH"
+          --top "$TOP"
+          --json "$REPORT_PATH"
+          --history-days "$HISTORY_DAYS"
+          --no-ml
+        )
+        if [ "$IGNORE_TESTS" = "true" ]; then
+          ARGS+=(--ignore-tests)
+        fi
+        if [ -n "$FAIL_OVER" ]; then
+          ARGS+=(--fail-over "$FAIL_OVER")
+        fi
+
+        set +e
+        bugseer "${ARGS[@]}"
+        EXIT_CODE=$?
+        set -e
+        echo "exit-code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+        echo "report-path=$REPORT_PATH" >> "$GITHUB_OUTPUT"
+
+    - name: Build Markdown summary and outputs
+      id: summary
+      shell: bash
+      env:
+        REPORT_PATH: ${{ steps.scan.outputs.report-path }}
+        TOP: ${{ inputs.top }}
+        FAIL_OVER: ${{ inputs.fail-over }}
+        ONLY_CHANGED: ${{ inputs.only-changed }}
+      run: |
+        ARGS=(
+          "$REPORT_PATH"
+          --out "$RUNNER_TEMP/bugseer-summary.md"
+          --top "$TOP"
+          --step-summary
+          --github-output
+        )
+        if [ -n "$FAIL_OVER" ]; then
+          ARGS+=(--fail-over "$FAIL_OVER")
+        fi
+        if [ -f "$RUNNER_TEMP/bugseer-changed.txt" ]; then
+          ARGS+=(--changed-files "$RUNNER_TEMP/bugseer-changed.txt")
+        fi
+        if [ "$ONLY_CHANGED" = "true" ]; then
+          ARGS+=(--only-changed)
+        fi
+        python -m bugseer.action_summary "${ARGS[@]}"
+
+    - name: Post or update PR comment
+      if: github.event_name == 'pull_request' && inputs.comment == 'true'
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require('fs');
+          const path = `${process.env.RUNNER_TEMP}/bugseer-summary.md`;
+          if (!fs.existsSync(path)) {
+            core.warning('BugSeer summary file not found; skipping PR comment.');
+            return;
+          }
+          const body = fs.readFileSync(path, 'utf8');
+          const marker = '<!-- bugseer-action-report -->';
+          const { owner, repo } = context.repo;
+          const issue_number = context.payload.pull_request.number;
+
+          try {
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              (c) => c.user?.type === 'Bot' && (c.body || '').includes(marker)
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+          } catch (err) {
+            core.warning(
+              `Could not post PR comment (add "permissions: pull-requests: write" to enable): ${err.message}`
+            );
+          }
+
+    - name: Enforce threshold exit code
+      shell: bash
+      if: steps.scan.outputs.exit-code != '0'
+      env:
+        EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+      run: exit "$EXIT_CODE"

@@ -203,7 +203,44 @@ BugSeer auto-detects `coverage.xml`, `lcov.info`, `coverage.json`, and Clover. W
 
 ---
 
-## CI usage
+## GitHub Action (1-file setup)
+
+Drop this into `.github/workflows/bugseer.yml` to get an **offline bug-risk report + sticky PR comment** on every pull request — zero API keys, no source code uploaded:
+
+```yaml
+name: BugSeer
+on: [pull_request]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  risk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # enables git churn & revert intelligence
+      - uses: rishibanota/Bugseer@main
+        with:
+          fail-over: 85 # optional: fail check above this risk score
+```
+
+| Input | Default | Description |
+| :--- | :--- | :--- |
+| `path` | `.` | Directory or repository to scan |
+| `top` | `10` | Max files shown per table |
+| `fail-over` | `""` | Optional 0–100 threshold that fails the check |
+| `ignore-tests` | `true` | Skip test files during scoring |
+| `history-days` | `365` | Days of git history to analyze (`0` = all) |
+| `install-parsers` | `false` | Install `tree-sitter` for 19+ languages |
+| `comment` | `true` | Post/update a sticky PR comment (needs `pull-requests: write`) |
+| `only-changed` | `false` | Show only PR-changed files in the summary table |
+
+Outputs: `average-score`, `max-score`, `critical-count`, `high-count`, `passed`, `report-path`.
+
+### Direct CLI usage
 
 ```yaml
 - run: pip install -e ".[parsers]"
